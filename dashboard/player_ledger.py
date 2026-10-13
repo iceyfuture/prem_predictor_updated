@@ -54,7 +54,10 @@ COLS = ["key", "gw", "id", "name", "team", "pos", "price",
         "started", "minutes", "goals", "assists", "points", "bonus", "xgi",
         "graded", "brier_start", "ae_minutes", "brier_score", "err_points",
         # RULE 48, appended so rows written before it migrate by reading back blank
-        "p_score_shown", "brier_score_shown"]
+        "p_score_shown", "brier_score_shown",
+        # RULE 52: the closing projection, refreshed until kickoff and graded separately
+        "close_at", "close_p_start", "close_xmin", "close_p_score_shown", "close_proj",
+        "brier_start_close", "ae_minutes_close", "err_points_close"]
 
 
 def _f(v, d=None):
@@ -119,11 +122,35 @@ def record(gw, rows, now, finished=False, first_ko=None):
         if pid < 0:
             continue
         key = f"{gw}:{pid}"
-        if key in led:
-            continue                      # RULE 5: locked once, never restated
         late = "1" if (first_ko and now >= first_ko) else ""
         xmin = _f(r.get("xmin"), 0.0) or 0.0
         xg90 = _f(r.get("xg90"), 0.0) or 0.0
+        if key in led:
+            # RULE 52: the OPENING lock is never restated -- but keep a CLOSING projection
+            # moving until kickoff, exactly as record_ledger does for match forecasts.
+            #
+            # Why: GW6's rows locked 20 days before kickoff, because the desk built the day
+            # GW5 finished and immediately snapshotted the next gameweek. Over an
+            # international break that is the norm, not an accident. Grading only that
+            # opening lock measures three-week-ahead minute forecasting while the desk
+            # DISPLAYS deadline-day numbers -- the same graded-is-not-displayed error as
+            # RULE 48, in the time dimension. It cost GW6 a start Brier of 0.1363 against
+            # GW5's 0.0945, with the 90%+ band 10.8pp over-confident because Isak and Gakpo
+            # were still fit when the row was written.
+            rec = led[key]
+            if first_ko and now >= first_ko:
+                continue                  # frozen: the gameweek has started
+            new = {"close_p_start": round(_f(r.get("p_start"), 0.0) or 0.0, 4),
+                   "close_xmin": round(xmin, 1),
+                   "close_p_score_shown": (r.get("p_score_shown")
+                                           if _f(r.get("p_score_shown")) is not None else ""),
+                   "close_proj": round(_f(r.get("proj"), 0.0) or 0.0, 2)}
+            # stamp the time only when a number actually moved -- re-stamping every row on
+            # every build is what made the ledgers churn and the CI push race (RULE 29)
+            if any(str(rec.get(k, "")) != str(v) for k, v in new.items()):
+                rec.update(new)
+                rec["close_at"] = now
+            continue
         led[key] = {
             "key": key, "gw": gw, "id": pid, "name": r.get("name", ""),
             "team": r.get("team", ""), "pos": r.get("pos", ""),
@@ -136,6 +163,14 @@ def record(gw, rows, now, finished=False, first_ko=None):
                               if _f(r.get("p_score_shown")) is not None else ""),
             "proj": round(_f(r.get("proj"), 0.0) or 0.0, 2),
             "locked_at": now, "late": late, "graded": "",
+            # the closing projection starts equal to the opening one and is refreshed on
+            # every build until kickoff
+            "close_p_start": round(_f(r.get("p_start"), 0.0) or 0.0, 4),
+            "close_xmin": round(xmin, 1),
+            "close_p_score_shown": (r.get("p_score_shown")
+                                    if _f(r.get("p_score_shown")) is not None else ""),
+            "close_proj": round(_f(r.get("proj"), 0.0) or 0.0, 2),
+            "close_at": now,
         }
         n_new += 1
 
@@ -175,6 +210,14 @@ def record(gw, rows, now, finished=False, first_ko=None):
             "brier_score_shown": (round((_f(rec.get("p_score_shown")) - (1 if goals else 0)) ** 2, 4)
                                   if _f(rec.get("p_score_shown")) is not None else ""),
             "err_points": round(_f(rec["proj"], 0.0) - _i(a.get("total_points")), 2),
+            # RULE 52: the same three scores against the CLOSING projection. Blank when no
+            # closing value was ever written, so pre-RULE-52 rows stay out of the averages.
+            "brier_start_close": (round((_f(rec.get("close_p_start")) - (1 if started else 0)) ** 2, 4)
+                                  if _f(rec.get("close_p_start")) is not None else ""),
+            "ae_minutes_close": (round(abs(_f(rec.get("close_xmin")) - mins), 1)
+                                 if _f(rec.get("close_xmin")) is not None else ""),
+            "err_points_close": (round(_f(rec.get("close_proj")) - _i(a.get("total_points")), 2)
+                                 if _f(rec.get("close_proj")) is not None else ""),
         })
         n_graded += 1
 
@@ -196,6 +239,30 @@ def _cal(pairs, edges=(0, .1, .25, .5, .75, .9, 1.01)):
             out.append({"band": f"{int(lo*100)}-{int(hi*100)}%", "n": len(sub),
                         "pred": round(sum(p for p, _ in sub) / len(sub) * 100, 1),
                         "actual": round(sum(y for _, y in sub) / len(sub) * 100, 1)})
+    return out
+
+
+def _lead_days(done):
+    """Median days between the opening lock and the closing one, per gameweek.
+
+    A big number means the opening forecast was written long before the deadline, which is
+    exactly when the opening/closing gap matters. GW6 opened 20 days out.
+    """
+    from datetime import datetime
+    by = {}
+    for r in done:
+        lo, hi = (r.get("locked_at") or "")[:10], (r.get("close_at") or "")[:10]
+        if not lo or not hi:
+            continue
+        try:
+            d = (datetime.fromisoformat(hi) - datetime.fromisoformat(lo)).days
+        except ValueError:
+            continue
+        by.setdefault(r.get("gw"), []).append(d)
+    out = {}
+    for gw, v in by.items():
+        v.sort()
+        out[gw] = v[len(v) // 2]
     return out
 
 
@@ -233,6 +300,13 @@ def summary(led=None, n_new=0, n_graded=0):
         "mae_minutes_played": (round(sum(_f(r["ae_minutes"], 0.0) for r in played) / len(played), 1)
                                if played else None),
         "brier_score": m("brier_score"),
+        # RULE 52: opening vs closing. The gap is the cost of locking early, not a model
+        # error, and separating them is the only way to see which one you are looking at.
+        "brier_start_close": m("brier_start_close"),
+        "mae_minutes_close": m("ae_minutes_close"),
+        "bias_points_close": m("err_points_close"),
+        "n_closing": sum(1 for r in done if _f(r.get("brier_start_close")) is not None),
+        "lead_days": _lead_days(done),
         "brier_score_base": round(sum((base_g - y) ** 2 for _, y in scores) / len(scores), 4),
         "bias_points": m("err_points"),
         "start_rate_pred": round(base_s * 100, 1),

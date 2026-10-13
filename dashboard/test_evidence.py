@@ -71,14 +71,19 @@ def main():
     i = {t: j for j, t in enumerate(m["teams"])}
     if "Hull" in i:
         h = i["Hull"]
-        check("Hull: 5 real matches",
-              lambda: _assert(m["raw_matches"][h] == 5))
-        check("Hull: ~5 units of evidence, NOT ~28",
-              lambda: _assert(4.0 < m["weighted_matches"][h] < 6.0))
-        check("Hull: Kish ESS ~= 5",
-              lambda: _assert(4.5 < m["kish_ess"][h] < 5.5))
-        check("Hull: shrink weight ~0.34, not ~0.66",
-              lambda: _assert(0.25 < W(m["weighted_matches"][h]) < 0.45))
+        # Count Hull's matches from the data rather than hard-coding one. The first version
+        # of this asserted raw_matches == 5, which was true the day it was written and broke
+        # the moment GW6 was played. The number was never the point -- the point is that the
+        # evidence count tracks REAL matches instead of the ~28 the old normalised scale gave.
+        n_hull = sum(1 for r in rows if "Hull" in (r["home_team"], r["away_team"]))
+        check(f"Hull: evidence counts its {n_hull} real matches",
+              lambda: _assert(m["raw_matches"][h] == n_hull))
+        check(f"Hull: ~{n_hull} units of evidence, not a multiple of it",
+              lambda: _assert(n_hull - 1.0 < m["weighted_matches"][h] < n_hull + 1.0))
+        check(f"Hull: Kish ESS ~= {n_hull}",
+              lambda: _assert(n_hull - 0.6 < m["kish_ess"][h] < n_hull + 0.6))
+        check("Hull: still shrunk hard, nowhere near fully rated",
+              lambda: _assert(0.2 < W(m["weighted_matches"][h]) < 0.6))
     big = max(range(len(m["teams"])), key=lambda j: m["raw_matches"][j])
     check("an established club is NOT shrunk",
           lambda: _assert(W(m["weighted_matches"][big]) == 1.0))

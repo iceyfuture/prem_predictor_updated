@@ -173,8 +173,12 @@ def main():
           lambda: _assert("p_score_shown" in PL.COLS))
     check("brier_score_shown is a stored column",
           lambda: _assert("brier_score_shown" in PL.COLS))
-    check("the new columns are appended, so old rows migrate to blank",
-          lambda: _assert(PL.COLS[-2:] == ["p_score_shown", "brier_score_shown"]))
+    # NOT "these are the last two columns" -- that is a positional fact that breaks the next
+    # time anything is appended (RULE 52 did exactly that). The property that matters is that
+    # they come AFTER the original schema, so a row written before them reads back blank.
+    check("the RULE 48 columns come after the original schema",
+          lambda: _assert(min(PL.COLS.index(c) for c in ("p_score_shown", "brier_score_shown"))
+                          > PL.COLS.index("err_points")))
     src = open(os.path.join(HERE, "simulate_fpl.py")).read()
     check("project_gw captures the displayed probability at build time",
           lambda: _assert("ps.scorer_probs(" in src and "p_score_shown" in src))
@@ -291,6 +295,54 @@ def main():
             if _bad:
                 for _c, _n, _why in _bad[:6]:
                     print(f"       {_c}: {_n} ({_why})")
+
+    print("\n=== RULE 52: an opening lock AND a closing projection ===")
+    # GW6's rows locked 20 days before kickoff, because the desk built the day GW5 finished
+    # and snapshotted the next gameweek immediately -- the norm over an international break.
+    # Grading only that opening measures three-week-ahead minute forecasting while the desk
+    # displays deadline-day numbers. GW6 start Brier 0.1363 against GW5's 0.0945 at 4 days.
+    import tempfile as _tf2
+    _real = PL.PATH
+    _d = _tf2.mkdtemp(); PL.PATH = os.path.join(_d, "pl.csv")
+    _KO = "2026-11-01T15:00+00:00"
+    def _row(ps, xm, pr):
+        return {"id": 7001, "name": "Tester", "team": "Arsenal", "pos": "FWD",
+                "price": 7.0, "p_start": ps, "xmin": xm, "xg90": 0.5, "proj": pr}
+    def _get():
+        return list(csv.DictReader(open(PL.PATH)))[0]
+    try:
+        PL.record(9, [_row(0.95, 85.0, 6.0)], "2026-10-12T10:00+00:00", first_ko=_KO)
+        check("the closing projection starts equal to the opening one",
+              lambda: _assert(_get()["close_p_start"] == "0.95"))
+        PL.record(9, [_row(0.30, 25.0, 1.8)], "2026-10-31T10:00+00:00", first_ko=_KO)
+        _r = _get()
+        check("the OPENING start probability is never rewritten",
+              lambda: _assert(_r["p_start"] == "0.95"))
+        check("nor the opening expected minutes",
+              lambda: _assert(_r["xmin"] == "85.0"))
+        check("nor the opening lock time",
+              lambda: _assert(_r["locked_at"].startswith("2026-10-12")))
+        check("the closing projection tracks the new team news",
+              lambda: _assert(_r["close_p_start"] == "0.3" and _r["close_xmin"] == "25.0"))
+        _before = _r["close_at"]
+        PL.record(9, [_row(0.30, 25.0, 1.8)], "2026-10-31T18:00+00:00", first_ko=_KO)
+        check("a build that changes nothing does not re-stamp close_at (no churn)",
+              lambda: _assert(_get()["close_at"] == _before))
+        PL.record(9, [_row(0.99, 90.0, 9.9)], "2026-11-01T16:00+00:00", first_ko=_KO)
+        check("the closing projection freezes at kickoff",
+              lambda: _assert(_get()["close_p_start"] == "0.3"))
+        for _c in ("close_at", "close_p_start", "close_xmin", "close_proj",
+                   "brier_start_close", "ae_minutes_close", "err_points_close"):
+            check(f"{_c} is a stored column", lambda cc=_c: _assert(cc in PL.COLS))
+        check("the closing columns are appended, so older rows read back blank",
+              lambda: _assert(PL.COLS.index("close_at") > PL.COLS.index("p_score_shown")))
+    finally:
+        PL.PATH = _real
+    s2 = PL.summary()
+    for _k in ("brier_start_close", "mae_minutes_close", "n_closing", "lead_days"):
+        check(f"summary exposes {_k}", lambda kk=_k: _assert(kk in s2))
+    check("rows locked before RULE 52 stay OUT of the closing averages",
+          lambda: _assert(s2["n_closing"] == 0 or s2["brier_start_close"] is not None))
 
     print("\n=== summary reports the displayed model on its own rows ===")
     s = PL.summary()

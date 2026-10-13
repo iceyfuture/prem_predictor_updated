@@ -2044,3 +2044,81 @@ worse: **a join key that is not unique is an assertion that two people are one p
 `(club, surname)` looked like an identifier, was used as one everywhere in this pipeline,
 and quietly merged a defender with a forward, a goalkeeper with a midfielder. Every join in
 this repo that keys on a name should be assumed to be doing this until checked.
+
+## Rule 52 — a player projection locked 20 days out is not a deadline forecast
+
+Matchweek 6 review. The player layer got visibly worse and it was not the model.
+
+```
+         start Brier   minutes MAE   scorer Brier   locked
+  GW5        0.0945          15.9         0.0387    4 days before kickoff
+  GW6        0.1363          18.8         0.0622    20 days before kickoff
+```
+
+Start-probability calibration shows where it went:
+
+```
+  band        GW5 gap    GW6 gap
+  10-25%        +1.2pp    +15.2pp
+  75-90%        +2.8pp     -7.9pp
+  90-101%       -3.6pp    -10.8pp
+```
+
+The 90%+ band is **10.8 points over-confident** in GW6 against 3.6 in GW5. That is exactly
+what a three-week-old forecast looks like: Isak and Gakpo were nailed-on starters when the
+row was written and were both ruled out before kickoff.
+
+### Why it locked so early, and why that will recur
+
+`record()` locks on the first build that sees a gameweek as active. GW5 finished on
+2026-09-20, the desk built that evening, `active_gw` became 6 — and GW6 did not kick off
+until 2026-10-10 because of an international break. **Over any break this is the normal
+case, not an accident.**
+
+The deeper problem is that the desk *displays* the latest projections and *graded* the
+20-day-old ones. That is the same error as Rule 48 — graded is not displayed — in the time
+dimension rather than the pipeline dimension.
+
+### The fix
+
+The player ledger now keeps both, exactly as `record_ledger` has always done for match
+forecasts:
+
+* `p_start` / `xmin` / `proj` / `p_score_shown` — the **opening** lock, written once and
+  never restated. The strict three-weeks-out test.
+* `close_*` — refreshed on every build until the gameweek's first kickoff, then frozen. The
+  deadline forecast, which is what the desk actually showed.
+* Graded separately: `brier_start_close`, `ae_minutes_close`, `err_points_close`, blank on
+  rows written before this rule so they stay out of the averages.
+* `close_at` moves only when a number moves. Re-stamping every row on every build is what
+  caused the ledger churn and CI push race of Rule 29.
+* `summary()` reports `lead_days` per gameweek, so the opening/closing gap can be read
+  against how early the lock happened.
+
+GW7 is the first gameweek carrying both. Until it grades, the gap is undemonstrated — the
+987 graded rows all predate this and report `n_closing = 0`, which is correct.
+
+### What MW6 did NOT justify
+
+Three candidate tweaks were tested and all three fail:
+
+| Candidate | Result |
+|---|---|
+| Draws under-predicted (25.6% predicted, 31.7% actual) | **z = +1.08.** Noise. And a draw correction was already rejected on 3,800 fixtures at t=−0.86. Sixty fixtures cannot overturn that. |
+| Promoted clubs beat their prices | model −book +0.0081 on 28 such fixtures, **t = +0.55** |
+| Goal totals drifting | 2.95 actual against 2.88 predicted over 60 fixtures |
+
+The 25–50% start band is under-predicted in **both** gameweeks (+22.0pp, +13.9pp) on 67
+rows. That is the one signal that is not obviously lock-timing, and it is not actioned:
+n=67 across two gameweeks is not a basis for retuning a minutes model. Flagged to re-check
+once GW7–GW9 have graded with closing values.
+
+### The season-to-date number that looks better than it is
+
+Model closing against the bookmaker over 60 fixtures: **+0.00148 RPS, 95% CI
+[−0.00901, +0.01197], t = +0.28** clustered by gameweek. Indistinguishable.
+
+It would be easy to present that as the model having caught up with the market. It is not.
+Six clusters give an interval ±0.010 wide, and the 10-season walk-forward's +0.0095 gap sits
+*inside* it. The honest reading is that sixty fixtures cannot detect a gap that size — the
+result is consistent with the backtest, not evidence against it.
