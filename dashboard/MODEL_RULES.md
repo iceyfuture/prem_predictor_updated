@@ -2199,3 +2199,67 @@ and current inputs. It is not an accuracy claim.
   FotMob response would overwrite good rows. Git history is the only safety net today.
 * The raw FotMob responses in `dashboard/.cache/` are gitignored and exist only on this
   machine.
+
+## Rule 54 — a season simulator that knows every club's rating exactly is lying
+
+`season_sim.py` simulates the rest of a season on the deployed model. Every remaining fixture
+gets the score matrix the desk would publish — same fit, same `AWAY_CAL`, same rho correction,
+same promoted-club shrinkage, verified identical to `dc.score_matrix` to 0.0 — a scoreline is
+drawn, and the table is ranked on points, goal difference, then goals scored.
+
+The standard version holds every rating fixed for the whole simulated season. That treats each
+club's strength as exactly known, when it is estimated from a few dozen matches and drifts with
+injuries and form. So each block of 100 simulated seasons draws its own ratings: attack and
+defence each perturbed by N(0, sigma).
+
+### sigma was chosen on old seasons and tested on new ones
+
+For each of the last ten seasons: stop after 70 matches, fit only on what came before, simulate
+the remaining 310, compare with what happened. sigma selected by CRPS on 2016-17..2020-21 only:
+
+```
+ sigma    CRPS  cov50  cov80  cov95
+  0.00   4.677   0.46   0.69   0.91
+  0.10   4.632   0.51   0.73   0.96   <- selected
+  0.15   4.636   0.55   0.82   0.97
+  0.20   4.678   0.61   0.88   0.99
+```
+
+Then, untouched, on 2021-22..2025-26:
+
+```
+                           CRPS  cov50  cov80  cov95   Brier title  top4   releg
+fixed ratings (0.00)      6.181   0.39   0.57   0.80        0.0184  0.0923  0.0716
+selected (0.10)           6.103   0.37   0.63   0.88        0.0195  0.0893  0.0724
+target coverage                   0.50   0.80   0.95
+base-rate Brier                                             0.0475  0.1600  0.1275
+```
+
+**Fixed ratings are badly overconfident.** Their 80% points range caught the real final total
+57% of the time; their 95% range, 80%. Rating noise improves CRPS and coverage — and still
+under-covers, because the recent seasons were more volatile than the ones sigma was chosen on.
+
+It is not widened further by looking at the holdout. That would be tuning on the test set. The
+consequence is stated instead: **read the simulator's 80% ranges as roughly two-in-three, and
+its 95% ranges as roughly nine-in-ten.** The title, top-4 and relegation probabilities are
+well ahead of base rates either way.
+
+### What it does not model
+
+* **Named player absences.** Isak and Gakpo being out reaches the ratings only through results
+  already played. There is no validated mapping from a player to a club rating.
+* **The 75/25 supremacy blend.** A season needs scorelines, and the blend is defined on 1X2
+  probabilities only, so the simulator runs on the Dixon-Coles matrix alone — in the live run
+  and in the historical check alike, so the check measures what is actually run.
+* **Promoted clubs are shrunk hard** toward the promoted-club prior, so they start the simulation
+  rated as typical promoted sides however their first seven games went. That shrinkage is a
+  guardrail (Rule 41, t=0.83), not a validated improvement, and it is the biggest single
+  assumption behind the relegation numbers.
+
+### Two bugs found writing it
+
+* With nothing left to play, `np.array([])` defaults to float and cannot index — the simulator
+  would have crashed on the final day of the season. Fixed and tested.
+* A test added the same 0.1 to every attack and every defence and expected the matrices to
+  change. They cannot: the shift cancels in `attack_home − defence_away`. That is the model's
+  identifiability, so the test now asserts it as a property.
