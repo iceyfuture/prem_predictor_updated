@@ -206,10 +206,11 @@ def season_rows(events=None, weeks=None):
         for t in (canon(e["home"]), canon(e["away"])):
             played[(g, t)] = played.get((g, t), 0) + 1
     xp = fpl_expected()
+    espn_ids = feeds.espn_ids_for(finished)        # RULE 53: FotMob ids -> ESPN ids
 
     rows = []
     for e in finished:
-        st = feeds.espn_match_stats(e["id"])
+        st = feeds.espn_match_stats(espn_ids.get(e["id"]))
         gw = gw_of.get(e["id"])
         home, away = canon(e["home"]), canon(e["away"])
         # Resolve the two stat blocks to the two clubs by NAME where the names agree, falling

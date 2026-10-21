@@ -155,13 +155,14 @@ def _espn_days(start="20260801", end="20270601", days=None, step=1):
     return out
 
 
-def _espn_events_raw(start="20260801", end="20270601", chunk_days=45, days=None):
+def _espn_events_raw(start="20260801", end="20270601", chunk_days=45, days=None,
+                     max_age_min=180):
     """All PL events for the given days. One request per day - ESPN rejects ranges now."""
     seen, out = set(), []
     failed = 0
     for day in _espn_days(start, end, days):
         try:
-            data = _get(ESPN.format(day), f"espn_{day}.json")
+            data = _get(ESPN.format(day), f"espn_{day}.json", max_age_min)
         except Exception as ex:
             failed += 1
             if failed <= 3:                     # one line per broken day, not three hundred
@@ -317,10 +318,79 @@ if __name__ == "__main__":
     verify_feeds()
 
 
+def espn_ids_for(events):
+    """{event id -> ESPN event id} for every FINISHED event, whichever feed supplied it.
+
+    RULE 53. When fixtures moved to FotMob (RULE 25) every fixture's `id` became a FotMob
+    match id. Three callers kept handing that id to ESPN's summary endpoint, which has never
+    heard of it and returns an empty box score:
+
+        espn_match_stats('5795363')    -> nothing          (FotMob id)
+        espn_match_stats('401879301')  -> 28 stats         (ESPN id, the same match)
+
+    So since mid-GW4 the corners model has folded in "+0 from this season", every team-corners
+    prop has been locked and never graded, and team_match_2026_27.csv has carried 19 empty
+    columns. The odds overlay hit the same wall and was fixed by matching on date and teams;
+    these three callers never were.
+
+    Matched on the ORDERED (home, away) pair, which is unique within a season - each fixture
+    is played once at each ground - so a rescheduled game still matches even if its date
+    moved. Each finished fixture's own date is fetched first, then the day either side for
+    anything still unmatched. Past days are cached for good: an ESPN event id is assigned when
+    the fixture is scheduled and does not change.
+
+    If the fixtures came from ESPN after all (the fallback), this maps each id to itself.
+    """
+    fin = [e for e in events if e.get("finished") and e.get("utc")]
+    if not fin:
+        return {}
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    def _fetch(days):
+        past = sorted(d for d in days if d < today)
+        now = sorted(d for d in days if d >= today)
+        raw = []
+        if past:
+            raw += _espn_events_raw(days=past, max_age_min=10 ** 6)
+        if now:
+            raw += _espn_events_raw(days=now)
+        return {(r["home"], r["away"]): r["id"] for r in raw}
+
+    def _day(e, shift=0):
+        d = datetime.fromisoformat(str(e["utc"]).replace("Z", "+00:00")) + timedelta(days=shift)
+        return d.strftime("%Y%m%d")
+
+    try:
+        by_pair = _fetch({_day(e) for e in fin})
+    except Exception as ex:
+        print(f"  ! ESPN ids unavailable ({ex}) - box scores and corners stay empty")
+        return {}
+    out = {e["id"]: by_pair[(e["home"], e["away"])] for e in fin
+           if (e["home"], e["away"]) in by_pair}
+    miss = [e for e in fin if e["id"] not in out]
+    if miss:
+        try:
+            more = _fetch({_day(e, k) for e in miss for k in (-1, 1)})
+        except Exception:
+            more = {}
+        for e in miss:
+            if (e["home"], e["away"]) in more:
+                out[e["id"]] = more[(e["home"], e["away"])]
+    left = len(fin) - len(out)
+    print(f"  ESPN ids: {len(out)} of {len(fin)} finished fixtures"
+          + (f" ({left} unmatched - their box scores stay empty)" if left else ""))
+    return out
+
+
 def espn_match_stats(event_id, max_age_min=100000):
     """Full team stat line for ONE finished match (corners, shots, possession, passing,
     tackles, cards...). Cached forever once the game is over, so the season costs one call
-    per match, not one per build."""
+    per match, not one per build.
+
+    Takes an ESPN event id. Pass a FotMob id and ESPN returns an empty box score, which is
+    then cached for ~69 days -- use espn_ids_for() to translate first (RULE 53)."""
+    if not event_id:
+        return None
     try:
         d = _get_url(f"https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/summary?event={event_id}",
                      f"espn_sum_{event_id}.json", max_age_min)

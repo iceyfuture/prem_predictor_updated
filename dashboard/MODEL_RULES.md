@@ -2122,3 +2122,80 @@ It would be easy to present that as the model having caught up with the market. 
 Six clusters give an interval ±0.010 wide, and the 10-season walk-forward's +0.0095 gap sits
 *inside* it. The honest reading is that sixty fixtures cannot detect a gap that size — the
 result is consistent with the backtest, not evidence against it.
+
+## Rule 53 — a FotMob id is not an ESPN id
+
+When fixtures moved to FotMob (Rule 25), every fixture's `id` became a FotMob match id. Three
+callers kept handing that id to ESPN's box-score endpoint, which has never heard of it:
+
+```
+espn_match_stats('5795363')    -> empty            (FotMob id)
+espn_match_stats('401879301')  -> 28 stats         (ESPN id, the same match)
+```
+
+The odds overlay hit exactly this when the switch happened and was fixed by matching on date
+and teams. These three were never touched, and between them they broke everything ESPN's box
+score feeds:
+
+| Consumer | Symptom |
+|---|---|
+| corners model fold-in | `+0 from this season` — rated on 2025-26 corners only |
+| per-card actual corners | blank, so team-corners props could not settle |
+| `team_stats.py` | 19 columns empty in all 138 rows of `team_match_2026_27.csv` |
+
+Team-corners props stopped grading mid-GW4 — 56 locked across GW5–7, none settled. The README
+names team corners as one of the places the model genuinely helps, and from mid-September
+that claim had no new evidence behind it.
+
+**Rule 44 did not see it.** Source health reported the box-score store as `69/69 — 100% ok`,
+because it counts rows. A file whose rows are all present and whose fields are all empty
+passes as complete. That blind spot is not fixed here.
+
+### The fix
+
+`feeds.espn_ids_for(events)` translates every finished fixture's id to ESPN's, matching on
+the **ordered** (home, away) pair. Each fixture is played once at each ground in a season, so
+the pair is unique, and a rescheduled game still matches even if its date moved. Each
+fixture's own day is fetched first, then the day either side for anything unmatched. Past days
+are cached for good — an ESPN event id is fixed when the fixture is scheduled. On the real
+season: **70 of 70 mapped, 70 of 70 box scores returned with corners.**
+
+`espn_match_stats` now refuses a missing id rather than requesting `?event=None` — and it was
+worth guarding, because the endpoint caches whatever comes back for ~69 days, so every
+FotMob-id call had been quietly storing an empty box score.
+
+### The backfill
+
+Settlement already held the stuck props as "corners not yet known — try next build", so the
+first build after the fix graded them:
+
+```
+corners model         +0  ->  +70 from this season
+team-corners props    36  ->  98 settled   (62 newly graded, 0 locked fields altered)
+team_match_2026_27    19 empty columns  ->  140/140 on every box-score field
+```
+
+### What it did NOT show
+
+The GW5–7 props were locked by the stale model, so grading them measures what was actually
+published — and it gives a rough before/after:
+
+```
+GW2-4  model HAD this season's corners   n=42  vs Kalshi +0.00293  (t=+0.13, n=31)
+GW5-7  model on LAST season only          n=56  vs Kalshi -0.02100  (t=-0.98, n=22)
+all                                       n=98  expected 47.4, hit 46 (z=-0.30)
+                                                vs Kalshi -0.00700  (t=-0.45, n=53)
+```
+
+**There is no evidence current-season corners made the model more accurate.** The stale
+window actually scored slightly better, and neither difference is close to significant on two
+dozen markets with different fixtures in each window. The fix restores a running forward test
+and current inputs. It is not an accuracy claim.
+
+### Still open
+
+* Rule 44 checks rows, not fields — the blind spot that hid this.
+* `fotmob.py` rewrites its CSV each run rather than refusing to shrink it, so a partial
+  FotMob response would overwrite good rows. Git history is the only safety net today.
+* The raw FotMob responses in `dashboard/.cache/` are gitignored and exist only on this
+  machine.

@@ -999,6 +999,9 @@ def build():
     # available per player from FPL each gameweek) is worth re-testing once enough of it has
     # accumulated; the crude proxy is not.
     finished = [e for e in events if e["finished"] and e["hs"] is not None]
+    # RULE 53: fixtures carry FotMob ids; ESPN's box scores need ESPN's. Translated once here
+    # for both the corners fold-in below and the per-card actual corners further down.
+    espn_ids = feeds.espn_ids_for(events)
     extra = fold_finished(events)
     if extra is not None:
         print(f"  RULE 1: folding {len(extra)} finished 26/27 results into the refit")
@@ -1007,7 +1010,7 @@ def build():
     # ---- CORNERS: fold this season's real corner counts (ESPN) into the rolling rates ----
     crows = []
     for e in finished:
-        st = feeds.espn_match_stats(e["id"])
+        st = feeds.espn_match_stats(espn_ids.get(e["id"]))
         if not st:
             continue
         try:
@@ -1304,7 +1307,7 @@ def build():
             cp = pcorn.price(cmodel, h, a)
             cactual = None
             if e["finished"]:
-                _st = feeds.espn_match_stats(e["id"])
+                _st = feeds.espn_match_stats(espn_ids.get(e["id"]))
                 if _st:
                     try:
                         cactual = {"h": int(_st[0]["stats"].get("wonCorners", 0)),
