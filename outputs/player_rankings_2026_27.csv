@@ -68,7 +68,7 @@ rank,first_name,second_name,w_points,w_goals,w_assists,w_goal_involvements,w_xgi
 67,Matz,Sels,94.25,0.0,0.25,0.25,0.11,4.38,2368.5,3,Sels,GKP,Nott'm Forest,2025-26,0.01,94.25,"recency-weighted FPL points, decay 8**(-age/3)"
 68,Joško,Gvardiol,93.12,2.75,1.25,4.0,4.01,7.75,1795.38,3,Gvardiol,DEF,Man City,2025-26,0.2,93.12,"recency-weighted FPL points, decay 8**(-age/3)"
 69,Igor Thiago,Nascimento Rodrigues,92.75,11.0,0.5,11.5,11.26,11.0,1682.75,2,Thiago,FWD,Brentford,2025-26,0.62,92.75,"recency-weighted FPL points, decay 8**(-age/3)"
-70,Iliman,Ndiaye,92.52,5.25,1.5,6.75,7.44,8.75,1997.17,4,Ndiaye,MID,Man City,2025-26,0.3,92.52,"recency-weighted FPL points, decay 8**(-age/3)"
+70,Iliman,Ndiaye,92.52,5.25,1.5,6.75,7.44,8.75,1997.17,4,Ndiaye,MID,Liverpool,2025-26,0.3,92.52,"recency-weighted FPL points, decay 8**(-age/3)"
 71,Keane,Lewis-Potter,91.0,2.12,3.56,5.69,5.79,2.62,1951.06,4,Lewis-Potter,DEF,Brentford,2025-26,0.26,91.0,"recency-weighted FPL points, decay 8**(-age/3)"
 72,Brennan,Johnson,90.75,4.88,3.81,8.69,7.55,6.31,1870.5,4,Johnson,MID,Everton,2025-26,0.42,90.75,"recency-weighted FPL points, decay 8**(-age/3)"
 73,Lucas,Digne,90.52,0.2,5.6,5.8,3.87,5.87,2055.27,8,Digne,DEF,Aston Villa,2025-26,0.25,90.52,"recency-weighted FPL points, decay 8**(-age/3)"
