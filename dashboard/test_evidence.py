@@ -78,12 +78,19 @@ def main():
         n_hull = sum(1 for r in rows if "Hull" in (r["home_team"], r["away_team"]))
         check(f"Hull: evidence counts its {n_hull} real matches",
               lambda: _assert(m["raw_matches"][h] == n_hull))
+        # The bounds below hold for the whole season. The first versions ("within 1 of n",
+        # "W < 0.6") were tuned to Hull's 5 games and failed by GW15: time decay legitimately
+        # pulls the weighted count below the raw one (13.55 for 15 games), and a promoted club
+        # is meant to earn weight as it plays. What must never happen is the old bug -- an
+        # evidence count several times the real one (28.47 for 5 games).
+        # In-season matches are under a year old, so each weighs more than 8**(-1/3) = 0.5.
         check(f"Hull: ~{n_hull} units of evidence, not a multiple of it",
-              lambda: _assert(n_hull - 1.0 < m["weighted_matches"][h] < n_hull + 1.0))
+              lambda: _assert(0.5 * n_hull < m["weighted_matches"][h] <= n_hull + 1e-6))
         check(f"Hull: Kish ESS ~= {n_hull}",
-              lambda: _assert(n_hull - 0.6 < m["kish_ess"][h] < n_hull + 0.6))
-        check("Hull: still shrunk hard, nowhere near fully rated",
-              lambda: _assert(0.2 < W(m["weighted_matches"][h]) < 0.6))
+              lambda: _assert(0.9 * n_hull < m["kish_ess"][h] <= n_hull + 1e-6))
+        check("Hull: still shrunk, and harder than an established club",
+              lambda: _assert(0.0 < W(m["weighted_matches"][h]) < 1.0
+                              and W(m["weighted_matches"][h]) < W(max(m["weighted_matches"]))))
     big = max(range(len(m["teams"])), key=lambda j: m["raw_matches"][j])
     check("an established club is NOT shrunk",
           lambda: _assert(W(m["weighted_matches"][big]) == 1.0))
