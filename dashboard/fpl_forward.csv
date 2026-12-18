@@ -224,3 +224,18 @@ gw,element,player,pos,start,cap,proj,snapshot_at,actual,graded
 15,362,Jacquet,DEF,True,False,4.0,2026-12-10T21:09+00:00,8,2026-12-14T23:04+00:00
 15,295,McBurnie,FWD,False,False,2.2,2026-12-10T21:09+00:00,4,2026-12-14T23:04+00:00
 15,533,Mukiele,DEF,True,False,4.2,2026-12-10T21:09+00:00,3,2026-12-14T23:04+00:00
+16,384,Donnarumma,GK,True,False,3.3,2026-12-18T11:30+00:00,,
+16,115,De Cuyper,DEF,True,True,4.9,2026-12-18T11:30+00:00,,
+16,60,Hill,DEF,True,False,4.3,2026-12-18T11:30+00:00,,
+16,388,Guéhi,DEF,False,False,3.8,2026-12-18T11:30+00:00,,
+16,154,Palmer,MID,True,False,4.4,2026-12-18T11:30+00:00,,
+16,427,Mbeumo,MID,False,False,3.0,2026-12-18T11:30+00:00,,
+16,480,Gibbs-White,MID,True,False,4.0,2026-12-18T11:30+00:00,,
+16,40,Rogers,MID,True,False,4.3,2026-12-18T11:30+00:00,,
+16,453,Barnes,MID,True,False,4.0,2026-12-18T11:30+00:00,,
+16,379,Isak,FWD,True,False,4.2,2026-12-18T11:30+00:00,,
+16,166,N.Jackson,FWD,True,False,3.9,2026-12-18T11:30+00:00,,
+16,529,Roefs,GK,False,False,3.0,2026-12-18T11:30+00:00,,
+16,362,Jacquet,DEF,True,False,3.9,2026-12-18T11:30+00:00,,
+16,295,McBurnie,FWD,False,False,0.0,2026-12-18T11:30+00:00,,
+16,533,Mukiele,DEF,True,False,4.2,2026-12-18T11:30+00:00,,
