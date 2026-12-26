@@ -69,9 +69,17 @@ jobs:
           restore-keys: apicache-
 
       - name: Your FPL team id
+        env:
+          FPL_ENTRY_ID: ${{ secrets.FPL_ENTRY_ID }}
         run: |
           mkdir -p dashboard
-          echo '{"entry_id": ${{ secrets.FPL_ENTRY_ID || 0 }}}' > dashboard/fpl_config.json
+          # RULE 57: accept "1102866", " 1102866 ", "\"1102866\"" or a pasted FPL link
+          # (.../entry/1102866/event/16) - and say so on the run when it is missing.
+          ID=$(printf '%s' "$FPL_ENTRY_ID" | grep -oE '[0-9]{3,10}' | head -1 || true)
+          echo "{\"entry_id\": ${ID:-0}}" > dashboard/fpl_config.json
+          if [ -n "$ID" ]; then echo "::notice::FPL team id found - planning for your real squad"
+          elif [ -n "$FPL_ENTRY_ID" ]; then echo "::warning::FPL_ENTRY_ID is set but holds no team number"
+          else echo "::warning::FPL_ENTRY_ID secret is not set - the Fantasy section plans for the model's own squad"; fi
 
       # Each step is its own block so a failure is visible in the Actions UI by name, and
       # `continue-on-error` keeps one dead feed from costing the whole run - exactly the

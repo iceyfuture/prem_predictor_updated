@@ -45,7 +45,7 @@ Assumptions, stated because they matter:
     a risen player nets slightly less than this assumes. Affects affordability, not ranking.
   * free_transfers defaults to 1. FPL banks unused ones (capped), so pass the real number.
 """
-import csv, json, os, urllib.request
+import csv, json, os, re, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HIT = 4.0                      # points cost of each transfer beyond the free allowance
@@ -59,13 +59,17 @@ FORM_GUARD = 0.75              # extra points a move must clear per unit of shru
 def entry_id():
     """Your FPL team id. FPL_ENTRY_ID env var wins, so a shared clone needs no edit -
     each person points it at their own team without touching a tracked file."""
-    env = os.environ.get("FPL_ENTRY_ID")
-    if env and env.strip().isdigit():
-        return int(env.strip())
+    def _num(v):
+        """An id from '1102866', ' "1102866" ' or a pasted .../entry/1102866/event/16 link."""
+        m = re.search(r"\d{3,10}", str(v or ""))
+        return int(m.group()) if m else None
+    env = _num(os.environ.get("FPL_ENTRY_ID"))
+    if env:
+        return env
     p = os.path.join(HERE, "fpl_config.json")
     if os.path.exists(p):
         try:
-            return json.load(open(p)).get("entry_id")
+            return _num(json.load(open(p)).get("entry_id"))
         except Exception:
             return None
     return None
