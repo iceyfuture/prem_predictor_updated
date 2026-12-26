@@ -1600,12 +1600,26 @@ def build():
         form_rows = []
         print(f"  form ratings: FAILED ({e})")
     form_map = {int(f["id"]): float(f["form_adj"]) for f in form_rows if str(f.get("id", "")).isdigit()}
-    transfer_plan = (fpl_transfers.plan(active_rows, held, budget=budget, free_transfers=1,
+    # RULE 57: the real number of free transfers, replayed from your FPL history. This was a
+    # hard-coded 1, which priced a free second transfer as a -4 hit.
+    n_free = ((real or {}).get("free_transfers") if real else None) or 1
+    transfer_plan = (fpl_transfers.plan(active_rows, held, budget=budget, free_transfers=n_free,
                                         all_players=fpl_players, future_rows=future_rows,
                                         form=form_map) if held else None)
     if transfer_plan:
         transfer_plan["source"] = src
         transfer_plan["budget"] = budget
+        # RULE 57: who to start and captain AFTER the recommended moves, with the scorer
+        # model's position bias removed (defenders' goal chances run ~3x too high).
+        try:
+            import fanduel as _fdc
+            _pl = os.path.join(HERE, "player_ledger.csv")
+            _cal = _fdc.scorer_calibration(read_csv(_pl) if os.path.exists(_pl) else [])
+            transfer_plan["lineup"] = fpl_transfers.lineup(transfer_plan["best"]["squad"], _cal)
+            transfer_plan["scorer_calibration"] = {k: round(v, 2) for k, v in _cal.items()}
+        except Exception as e:
+            transfer_plan["lineup"] = None
+            print(f"  ! lineup skipped ({type(e).__name__}: {e})")
     if transfer_plan:
         transfer_plan["gws"] = [active_gw + k for k in range(len(future_rows) + 1)]
         transfer_plan["future_gws"] = transfer_plan["gws"][1:]

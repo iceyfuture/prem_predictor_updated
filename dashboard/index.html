@@ -1024,8 +1024,20 @@ function renderTransfers(){
   }).join('');
   const gwHead=GWS.map(g=>`<th>GW${g}</th>`).join('') || '<th>This GW</th>';
   const wTxt=GWS.map((g,i)=>`GW${g}\u00D7${(W[i]!==undefined?W[i]:1)}`).join(' + ');
-  el.innerHTML=`<p class="human-summary">${esc(t.verdict)}</p>
-    <p class="panel-hint">You hold last week's squad and get <b>${t.free_transfers}</b> free transfer; each extra costs <b>\u22124 pts</b>.
+  // RULE 57: who to start and captain once the recommended moves are made
+  const L=t.lineup;
+  const lineupHtml=L?(()=>{
+    const line=pos=>L.xi.filter(p=>p.pos===pos).map(p=>esc(p.name)+(p.name===L.captain?' <b>(C)</b>':p.name===L.vice?' <b>(V)</b>':'')).join(', ');
+    const bench=L.bench.map((p,i)=>esc(p.name)+(p.pos==='GK'?' (GK)':'')+(p.out?' \u2014 out':'')).join(', ');
+    const cal=t.scorer_calibration||{};
+    return `<div class="panel-hint" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0">
+      <b>Your team for GW${GWS[0]||''}${t.best&&t.best.n?' after the move'+(t.best.n>1?'s':''):''}</b> \u00B7 ${esc(L.formation)} \u00B7 ${L.points} projected pts (captain doubled)<br>
+      GK ${line('GK')}<br>DEF ${line('DEF')}<br>MID ${line('MID')}<br>FWD ${line('FWD')}<br>
+      Captain <b>${esc(L.captain)}</b> \u00B7 vice <b>${esc(L.vice)}</b> \u00B7 bench in order: ${bench}
+      ${L.corrected?`<br><span style="color:var(--muted)">Ranked with the scorer model\u2019s goal chances scaled back by position (DEF \u00D7${cal.DEF??'?'}, MID \u00D7${cal.MID??'?'}, FWD \u00D7${cal.FWD??'?'}), so an inflated defender cannot take the armband.</span>`:''}</div>`;
+  })():'';
+  el.innerHTML=`<p class="human-summary">${esc(t.verdict)}</p>${lineupHtml}
+    <p class="panel-hint">You hold last week's squad and get <b>${t.free_transfers}</b> free transfer${t.free_transfers===1?'':'s'}; each extra costs <b>\u22124 pts</b>.
       Held XI projects <b>${t.base_xi}</b> pts in GW${GWS[0]} (captain doubled). Bank \u00A3<b>${t.bank}</b>m.</p>${inj}
     <table class="ktab"><thead><tr><th>#</th><th>Plan</th>${gwHead}<th>Score</th><th>Hit</th><th>Form bar</th><th>Net</th></tr></thead>
     <tbody>${rowsHtml}</tbody></table>

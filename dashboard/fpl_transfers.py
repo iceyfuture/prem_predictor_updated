@@ -102,24 +102,100 @@ def real_squad(gw, timeout=20):
     if not picks:
         return None
     ids = [p["element"] for p in picks["picks"]]
+    pending = 0
     try:
         for t in get(f"entry/{eid}/transfers/"):     # apply anything bought since
             if t.get("event", 0) > src_gw and t["element_out"] in ids:
                 ids[ids.index(t["element_out"])] = t["element_in"]
+            if t.get("event", 0) == gw:
+                pending += 1                         # already spent for this gameweek
     except Exception:
         pass
-    hist = {}
+    hist, ft, chips = {}, None, []
     try:
-        cur = get(f"entry/{eid}/history/").get("current", [])
+        h = get(f"entry/{eid}/history/")
+        cur, chips = h.get("current", []), h.get("chips", [])
         if cur:
             hist = cur[-1]
+        ft = free_transfers(cur, chips, gw, pending)
     except Exception:
         pass
-    made = sum(1 for t in (picks.get("picks") or []) if False)   # placeholder, kept explicit
     return {"ids": ids, "src_gw": src_gw, "entry": eid,
             "bank": (hist.get("bank", 0) or 0) / 10.0,
             "value": (hist.get("value", 0) or 0) / 10.0,
-            "chips_used": None}
+            "free_transfers": ft, "pending_transfers": pending,
+            "chips_used": [{"name": c.get("name"), "gw": c.get("event")} for c in chips] or None}
+
+
+def free_transfers(history, chips, gw, pending=0):
+    """Free transfers available for `gw`, replayed from the entry's own FPL history.
+
+    The planner used to assume 1 every week. On 2026-12-26 the user had 2 (none made in GW16),
+    which made a two-transfer plan free that the desk had priced with a -4 hit.
+    FPL rules since 2024/25: +1 per gameweek, banked up to 5; transfers before the first
+    gameweek's deadline are free; a Wildcard or Free Hit week consumes none. `pending` is
+    transfers already made for `gw` itself, which the history does not show yet.
+    """
+    used_chip = {c.get("event"): (c.get("name") or "").lower() for c in chips or []}
+    ft = None
+    for w in sorted(history or [], key=lambda w: w.get("event", 0)):
+        g = w.get("event", 0)
+        if g >= gw:
+            break
+        if ft is None:                 # the entry's first gameweek: unlimited, so 1 carries in
+            ft = 1
+            continue
+        spent = 0 if used_chip.get(g) in ("wildcard", "freehit") else (w.get("event_transfers") or 0)
+        ft = min(max(ft - spent, 0) + 1, 5)
+    if ft is None:
+        return 1
+    return max(ft - pending, 0)
+
+
+GOAL_PTS = {"GK": 10, "DEF": 6, "MID": 5, "FWD": 4}
+FORMATIONS = [(3, 4, 3), (3, 5, 2), (4, 4, 2), (4, 3, 3), (4, 5, 1), (5, 3, 2), (5, 4, 1), (5, 2, 3)]
+
+
+def lineup(squad, calibration=None, week=0):
+    """The XI, captain, vice and bench for a squad, by projected points in `week`.
+
+    `calibration` ({pos: factor}, from fanduel.scorer_calibration) removes the scorer model's
+    known over-prediction from each projection first: (1 - factor) x P(score) x goal points.
+    Without it a defender's inflated goal chance can make him captain - which is exactly how
+    De Cuyper wore the armband in GW16/17. Over GW1-16 the correction cut the points error from
+    1.456 to 1.406 per player-week.
+    """
+    cal = calibration or {}
+    rows = []
+    for p in squad or []:
+        pr = (p.get("projs") or [p.get("proj", 0.0)])
+        v = float(pr[week] if week < len(pr) else pr[-1] or 0.0)
+        pos = p.get("pos", "MID")
+        if not p.get("unavailable"):
+            v -= (1 - cal.get(pos, 1.0)) * float(p.get("p_score_shown") or 0.0) * GOAL_PTS.get(pos, 5)
+        rows.append({"name": p.get("name"), "pos": pos, "team": p.get("team"),
+                     "v": round(max(v, 0.0), 2), "out": bool(p.get("unavailable"))})
+    best = None
+    for f in FORMATIONS:
+        pick = lambda pos, n: sorted([r for r in rows if r["pos"] == pos], key=lambda r: -r["v"])[:n]
+        gk, de, mi, fw = pick("GK", 1), pick("DEF", f[0]), pick("MID", f[1]), pick("FWD", f[2])
+        if len(gk) < 1 or len(de) < f[0] or len(mi) < f[1] or len(fw) < f[2]:
+            continue
+        xi = gk + de + mi + fw
+        tot = sum(r["v"] for r in xi) + max(r["v"] for r in xi)
+        if best is None or tot > best[0] + 1e-9:
+            best = (tot, f, xi)
+    if best is None:
+        return None
+    tot, f, xi = best
+    names = {r["name"] for r in xi}
+    order = sorted(xi, key=lambda r: -r["v"])
+    bench = [r for r in rows if r["name"] not in names]
+    bench_gk = [r for r in bench if r["pos"] == "GK"]
+    bench_out = sorted([r for r in bench if r["pos"] != "GK"], key=lambda r: (r["out"], -r["v"]))
+    return {"formation": "-".join(map(str, f)), "xi": xi, "captain": order[0]["name"],
+            "vice": order[1]["name"], "points": round(tot, 1),
+            "bench": bench_gk + bench_out, "corrected": bool(cal)}
 
 
 def held_squad(gw):

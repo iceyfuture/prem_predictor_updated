@@ -2373,3 +2373,26 @@ An end-to-end build ran in a throwaway copy of the repo against real FanDuel pri
 `test_fanduel.py` has 40 offline checks covering no key, the cache, pacing, 429 handling, the
 margin maths, flags and the page. The renderer was also executed in JavaScriptCore for all
 three states.
+
+## Rule 57 — your real free transfers, and the XI and captain for the squad you own
+
+Found on GW17 deadline day, from the user's own screenshot of the FPL app.
+
+* **The planner assumed 1 free transfer every week.** The user had 2 (no move in GW16), so the
+  desk's best two-move plan (Enzo → Belloumi, Calafiori → Gabriel, +3.3 over three weeks) was
+  shown at −0.7 after a −4 hit it would never have cost. `fpl_transfers.free_transfers` now
+  replays the entry's FPL history: +1 a week, banked up to 5, none spent in a Wildcard or Free
+  Hit week, minus any transfers already made for the coming week.
+* **The Fantasy section never said who to start or captain in your own squad.** It listed
+  transfers only. `fpl_transfers.lineup` now picks the XI (any legal shape), captain, vice and
+  bench order for the squad after the recommended moves.
+* **Captaincy uses projections with the scorer bias removed:** (1 − position factor) × P(score)
+  × goal points, using the same position factors as the FanDuel panel. The raw projections put
+  De Cuyper's armband on an inflated goal chance. Over GW1–16 the correction cut the points
+  error from 1.456 to 1.406 per player-week. A further per-position rescale of total points was
+  tested walk-forward and **rejected**: it put the error back up to 1.456.
+* The bot had also been planning for the model's own snapshot squad, because the
+  `FPL_ENTRY_ID` secret was never set. That is configuration, not code; the workflow already
+  reads it.
+
+Tests: `test_fpl_lineup.py` (17 checks, including the user's real GW1–16 history, which gives 2).
