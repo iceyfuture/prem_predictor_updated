@@ -2317,3 +2317,59 @@ Rule 42 marked it `late` and every score excluded it. The real damage was elsewh
 A second pass is a no-op, and two replayed builds after the merge change 0 rows.
 `test_ledger_dedupe.py` (23 checks) builds the Dec 2 pattern synthetically, because the real
 ledger is cleaned on its first build and a copy of it would then test nothing.
+
+## Rule 56 — FanDuel, as percentages beside the model, on a schedule
+
+The user bets at FanDuel, whose props (shots on target, team corners, goalscorers) Kalshi does
+not list. The Games tab now has a collapsed **FanDuel check** panel for the active matchweek.
+
+### Where the prices come from
+
+SharpAPI's REST API (`sharpapi.py`), free tier: FanDuel and DraftKings only, 12 requests a
+minute, prices delayed 60 seconds. The key is read from `SHARPAPI_KEY` and nowhere else: a
+GitHub Actions secret on the bot, an `export` in your own shell on the laptop. Without it the
+panel says "not connected" and the build carries on.
+
+A pull is 1 events call plus about 10 odds pages, spaced 5.5 s apart. It is skipped while the
+cached pull (in `.cache/`, carried between bot runs by actions/cache) is under 6 hours old, so
+even Saturday's nine scheduled builds cost at most four pulls. A 429 is honoured once
+(Retry-After, capped at 65 s); 24 requests is a hard cap per pull.
+
+### What it computes (`fanduel.py`)
+
+For each price: FanDuel % (1 / decimal), the fair % with the margin removed where both sides
+are quoted (result, totals, BTTS, team corners), the model %, and EV = model × decimal − 1.
+
+| market | model |
+|---|---|
+| result, goals totals, BTTS | the Dixon-Coles score matrix, the same one behind every other panel |
+| team corners | `prem_corners`, the existing team-corners model |
+| goalscorer | `prem_scorer`, **recalibrated by position** on the graded player ledger: DEF ×0.33, MID ×0.62, FWD ×0.89 |
+| shots on target | new, `player_props.py`, from ESPN per-player SOT + FPL minutes + the minutes model |
+
+The shots-on-target model was validated walk-forward on GW8–16 before it was used (1+ SOT:
+n = 2,745, predicted 21.9% vs actual 22.8%, Brier 0.145 vs 0.176 base rate). It has not yet
+been tested against prices.
+
+### Three short lists, not a price board
+
+* **Best singles:** EV ≥ 3% and model ≥ 30%, at most two per match.
+* **Most probable:** model ≥ 65% and not overpriced.
+* **Best combos:** 2–3 legs from different matches paying 3x–5x. FanDuel multiplies
+  cross-game legs, so the price is exact. Same-game parlays are repriced by FanDuel and are
+  left out.
+
+Shown with a flag but never ranked:
+* a player rate built on under 700 minutes;
+* anything more than 15 points from FanDuel's fair price, where the market usually knows
+  something the model does not;
+* an underdog the model rates more than 5 points above the market, because the model
+  underrates favourites (over five seasons, 70%+ favourites won 78.5%; the model said 70.3%).
+
+### Verified
+
+An end-to-end build ran in a throwaway copy of the repo against real FanDuel prices pulled on
+2026-12-26. All 99 rows were matched and priced, and the real ledgers were untouched.
+`test_fanduel.py` has 40 offline checks covering no key, the cache, pacing, 429 handling, the
+margin maths, flags and the page. The renderer was also executed in JavaScriptCore for all
+three states.

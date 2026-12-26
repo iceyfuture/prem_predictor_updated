@@ -99,6 +99,9 @@ jobs:
       # fails the run should fail, loudly.
       - name: Build dashboard
         run: python dashboard/build_dashboard.py
+        env:
+          # RULE 56: FanDuel prices via SharpAPI. Unset -> the section says "not connected".
+          SHARPAPI_KEY: ${{ secrets.SHARPAPI_KEY }}
 
       - name: Render standalone page
         run: python dashboard/make_standalone.py
@@ -106,6 +109,8 @@ jobs:
       # The ledgers are the whole point of the project - they must survive between runs, and
       # Actions runners are wiped every time.
       - name: Commit the evidence log
+        env:
+          SHARPAPI_KEY: ${{ secrets.SHARPAPI_KEY }}   # the race-rebuild below re-runs the build
         run: |
           set -e
           git add -A outputs dashboard/*.csv dashboard/refresh_status.json .state || true

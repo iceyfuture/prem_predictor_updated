@@ -361,6 +361,14 @@
     </div>
     <div class="rule"></div>
     <div class="banner" id="gamesBanner"></div>
+    <div class="disclosure-list" id="fanduelDisclosure">
+      <section class="disclosure-item">
+        <button type="button" class="disclosure-trigger" aria-expanded="false" aria-controls="fanduel-panel">
+          <span><b>FanDuel check</b><small id="fdSub">FanDuel prices as percentages, against the model</small></span><i aria-hidden="true"></i>
+        </button>
+        <div class="disclosure-panel" id="fanduel-panel" hidden><div id="fanduel"></div></div>
+      </section>
+    </div>
     <div class="filters" id="gamesFilters"></div>
     <div class="cards" id="cards"></div>
   </section>
@@ -892,6 +900,46 @@ function renderSourceHealth(){
              ' ('+r.complete_pct+'%), '+r.missing+' missing'+
              (r.note?'. '+esc(r.note):'')+'</li>';}).join('')+
     '</ul></div>';
+}
+// RULE 56: FanDuel's prices as probabilities beside the model, cut to three short lists.
+function renderFanduel(){
+  var el=$('fanduel'); if(!el) return;
+  var f=DATA.fanduel, sub=$('fdSub');
+  if(!f){el.innerHTML='<p class="panel-hint">This build has no FanDuel section.</p>';return;}
+  var when=f.fetched_at?new Date(f.fetched_at).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'';
+  if(sub&&f.legs) sub.textContent='Matchweek '+DATA.meta.active_gw+' · '+f.legs+' FanDuel prices compared · pulled '+when;
+  if(!f.legs){
+    var why={no_key:'Not connected yet. Add the SHARPAPI_KEY secret to the GitHub repo and the next scheduled build will pull FanDuel.',
+             no_events:'No upcoming fixtures left to price this matchweek.',
+             error:'The last FanDuel pull failed: '+(f.note||'unknown error')+'.'}[f.status]||'No FanDuel prices yet.';
+    el.innerHTML='<p class="panel-hint">'+esc(why)+'</p>';return;
+  }
+  function pct(v){return v==null?'':Math.round(+v)+'%';}
+  function price(a){a=+a;return a>0?'+'+a:String(a);}
+  function evcell(v){return '<td class="'+(v>=0?'pos':'neg')+'">'+(v>=0?'+':'')+Math.round(+v)+'%</td>';}
+  function legrow(l){
+    var note=esc(l.match)+(l.flags&&l.flags.length?' · '+esc(l.flags.join('; ')):'');
+    return '<tr><td>'+esc(l.label)+'<small style="display:block;color:var(--muted);font-weight:400">'+note+'</small></td>'+
+      '<td>'+esc(price(l.american))+'</td><td>'+pct(l.fair_pct)+'</td><td>'+pct(l.model_pct)+'</td>'+evcell(l.ev_pct)+'</tr>';
+  }
+  var head='<tr><th>Pick</th><th>FanDuel</th><th>FanDuel %</th><th>Model %</th><th>EV</th></tr>';
+  var html='<p class="panel-hint"><b>How to read it:</b> FanDuel % is the price as a probability, with the bookmaker’s margin removed where FanDuel quotes both sides. '+
+    'EV is what $1 returns on average <i>if the model is right</i>. A hypothetical, not betting advice.</p>';
+  if(f.singles.length) html+='<h4>Best singles</h4><table class="ktab">'+head+f.singles.map(legrow).join('')+'</table>';
+  if(f.probable.length) html+='<h4>Most probable</h4><p class="panel-hint">Model 65%+ and not overpriced: what is most likely to happen.</p><table class="ktab">'+head+f.probable.map(legrow).join('')+'</table>';
+  if(f.combos.length){
+    html+='<h4>Best combos</h4><p class="panel-hint">Two or three legs from different games, paying 3x–5x. FanDuel multiplies cross-game legs, so this price is exact.</p>'+
+      '<table class="ktab"><tr><th>Legs</th><th>FanDuel</th><th>Model %</th><th>EV</th></tr>'+
+      f.combos.map(function(c){
+        return '<tr><td>'+c.legs.map(function(l){
+          return esc(l.label)+' <small style="color:var(--muted);font-weight:400">'+esc(price(l.american))+' · '+esc(l.match)+'</small>';
+        }).join('<br>')+'</td><td>'+esc(c.american)+'</td><td>'+pct(c.model_pct)+'</td>'+evcell(c.ev_pct)+'</tr>';
+      }).join('')+'</table>';
+  }
+  html+='<p class="panel-hint">Pulled through SharpAPI at most every 6 hours on the bot’s schedule, never live (free tier, 60-second-delayed prices). Prices move, so check FanDuel before acting. '+
+    'Shown but never ranked: player rates built on under 700 minutes, anything more than 15 points from FanDuel’s price, and underdogs the model is known to overrate.'+
+    (f.partial?' <b>This pull was cut short by the request cap, so some markets may be missing.</b>':'')+'</p>';
+  el.innerHTML=html;
 }
 function renderNews(){
   renderSourceHealth();
@@ -1563,7 +1611,8 @@ function boot(d){DATA=d;fillMarketNote();
   if(tgws.length){$('tPrev').addEventListener('click',()=>{if(teamGw>tgws[0]){teamGw--;renderTeam();}});
     $('tNext').addEventListener('click',()=>{if(teamGw<tgws[tgws.length-1]){teamGw++;renderTeam();}});}
   wireDisclosureGroup($('fantasyDisclosures'),{single:true});
-  renderGamesMeta();renderNews();renderStrength();applyHash();
+  wireDisclosureGroup($('fanduelDisclosure'),{single:true});
+  renderGamesMeta();renderNews();renderStrength();renderFanduel();applyHash();
 }
 (window.__DASHBOARD__?Promise.resolve(window.__DASHBOARD__):fetch('dashboard.json').then(r=>{if(!r.ok)throw 0;return r.json()}))
  .then(boot).catch(()=>{$('cards').innerHTML='<div style="padding:40px;text-align:center;color:var(--muted)">dashboard.json not found &mdash; run build_dashboard.py, then serve with python3 -m http.server.</div>'});

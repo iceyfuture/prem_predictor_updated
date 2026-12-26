@@ -1101,6 +1101,56 @@ def record_ledger(weeks, built_at, model=None):
     return scorecard
 
 
+def fanduel_section(weeks, active_gw, model, shares, avail, scorer_minutes, active_rows, now_dt):
+    """RULE 56: FanDuel's prices beside the model for the active matchweek's unplayed games.
+
+    Pulled through SharpAPI at most every 6 hours (sharpapi.REFRESH_MIN), never live. The key
+    comes from the SHARPAPI_KEY environment variable only. Any failure here returns a status
+    the page can show; it never takes the build down."""
+    empty = {"singles": [], "probable": [], "combos": [], "legs": 0}
+    try:
+        import sharpapi, fanduel, player_props
+        wk = next((w for w in weeks if w["gw"] == active_gw), None)
+        todo = []
+        for m in (wk or {}).get("matches", []):
+            try:
+                ko = datetime.fromisoformat((m.get("utc") or "").replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if not m["finished"] and not m["live"] and ko > now_dt:
+                todo.append(m)
+        fd = sharpapi.fetch([(m["home"], m["away"], m["utc"]) for m in todo], now=now_dt)
+        if not fd.get("rows"):
+            return dict(empty, **fanduel.board(fd, {}, {}, {}, {}))
+        matches = {(m["home"], m["away"]): m for m in todo}
+        matrices = {}
+        for h, a in matches:
+            Mx, _, _ = dc.score_matrix(model, h, a)
+            matrices[(h, a)] = kalshi.price_props(Mx.tolist())
+        plpath = os.path.join(HERE, "player_ledger.csv")
+        cal = fanduel.scorer_calibration(read_csv(plpath) if os.path.exists(plpath) else [])
+        posmap = ps.load_positions()
+        scorers = {}
+        for (h, a), m in matches.items():
+            try:
+                xh, xa = (float(x) for x in m["xg"].split(" - "))
+            except (KeyError, ValueError):
+                continue
+            for team, lam in ((h, xh), (a, xa)):
+                for name, p in ps.scorer_probs(team, lam, shares, avail, scorer_minutes).items():
+                    pos = (ps.player_pos(team, name)
+                           or posmap.get((ps.canon_team(team), ps._surname(name)), "")).upper()
+                    pos = "GK" if pos == "GKP" else pos
+                    scorers[(team, player_props.norm(name))] = (min(p * cal.get(pos, 1.0), 0.95), pos)
+        sot = player_props.build(active_rows, list(matches))
+        out = fanduel.board(fd, matches, matrices, scorers, sot)
+        out["scorer_calibration"] = {k: round(v, 2) for k, v in cal.items()}
+        return out
+    except Exception as e:                    # the page shows the reason; the build carries on
+        print(f"  ! FanDuel section skipped ({type(e).__name__}: {e})")
+        return dict(empty, status="error", note=f"{type(e).__name__}: {e}"[:200])
+
+
 def build():
     print("fetching fixtures (FotMob, ESPN fallback) ...")
     events = feeds.espn_events()
@@ -1654,6 +1704,12 @@ def build():
     }
     data["meta"]["active_gw"] = active_gw
     data["meta"]["team_locked"] = active_team["locked"]
+    data["fanduel"] = fanduel_section(weeks, active_gw, model, shares, avail, scorer_minutes,
+                                      active_rows, now_dt)
+    _fd = data["fanduel"]
+    print(f"  FanDuel: {_fd.get('status')} | {_fd.get('legs', 0)} legs priced, "
+          f"{len(_fd.get('singles', []))} singles, {len(_fd.get('combos', []))} combos"
+          + (f" | {_fd.get('note')}" if _fd.get("note") else ""))
     data["transfers"] = transfer_plan
     # YOUR OWN SCORES, beside the model's. The forward test answers "is the model any good";
     # this answers "how am I doing", which is the question you actually open the page for.
