@@ -2263,3 +2263,57 @@ well ahead of base rates either way.
 * A test added the same 0.1 to every attack and every defence and expected the matrices to
   change. They cannot: the shift cancels in `attack_home − defence_away`. That is the model's
   identifiability, so the test now asserts it as a property.
+
+## Rule 55 — a provider id is not a fixture, so a feed change must not open a second ledger
+
+Rule 51 keyed the ledger `season|#provider_fixture_id`, and Rule 53 already recorded that a
+FotMob id is not an ESPN id. The two met on **2026-12-02**: FotMob stopped answering, the
+fixture feed fell back to ESPN, and every one of the 380 fixtures arrived under a new id. The
+writer looked for the new key, then for the name-only legacy key, found neither, and locked a
+**second row for every fixture**. The ledger went from 380 rows to 760.
+
+### What it did, measured on the ledger as of 2026-12-25
+
+The headline scorecard was **not** double-counted, which I had wrongly told the user it might
+be. For the 121 games already played, the second row was first seen after full time, so
+Rule 42 marked it `late` and every score excluded it. The real damage was elsewhere:
+
+* **The 39 games played since Dec 2 were graded on the wrong row.** The ESPN row's "opening"
+  forecast was locked on Dec 2, not in July. Its closing number, Kalshi price and grade were
+  right, but the strict long-range test lost its July forecast for every one of them.
+* **259 July forecasts were orphaned.** Their FotMob rows stopped updating on Dec 2 and could
+  never be graded.
+* **Coventry v Ipswich (Dec 1, 20:00) was never graded.** It kicked off between the FotMob
+  row's last update and the switch, so the forecast sat on one row and the result on another.
+  The scorecard read 159 settled games, not 160.
+* **"Kalshi tracked" read 196**, because 15 fixtures had prices on both rows. It is 181.
+
+### The fix
+
+1. **On load, one row per fixture.** `_collapse_duplicates` groups rows on (season, home,
+   away), the one identity a league fixture keeps whatever the feed calls it. Each field
+   group comes from the row that holds the honest value: the opening lock from the earliest
+   on-time row, closing and Kalshi from the latest pre-kickoff stamp, the result from
+   whichever row recorded it, and the key and id from the newest row. The merged row is then
+   graded by `_grade_row`, the writer's own formula, now shared rather than inlined. Rows that
+   disagree on the result are left alone and reported. A backup, `ledger.csv.pre-rule55.bak`,
+   is written once and never overwritten. In CI that file is not committed (only `*.csv` is);
+   the git history holds the pre-merge ledger anyway.
+2. **In the writer, adopt before you lock.** When a fixture's key is new, the writer now looks
+   for the same fixture under any other id and rekeys that row in place, before concluding
+   the fixture is new. The next feed change rekeys 380 rows instead of adding 380.
+
+### Verified on a copy of the real ledger
+
+| | before | after |
+|---|---|---|
+| rows | 760 | 380 (one per fixture) |
+| settled (scorecard) | 159 | 160, adding Coventry v Ipswich on its pre-kickoff numbers |
+| grade, result or price changed on the 159 already settled | — | **0** |
+| opening locks dated July | 380 of 760 rows | 380 of 380 |
+| Brier model / Kalshi | 0.6146 / 0.6207 | 0.6137 / 0.6202 |
+| Kalshi tracked | 196 | 181 |
+
+A second pass is a no-op, and two replayed builds after the merge change 0 rows.
+`test_ledger_dedupe.py` (23 checks) builds the Dec 2 pattern synthetically, because the real
+ledger is cleaned on its first build and a copy of it would then test nothing.

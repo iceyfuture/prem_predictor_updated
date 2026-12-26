@@ -794,6 +794,144 @@ def _migrate_keys(rows, path):
     return out
 
 
+def _grade_row(rec):
+    """Score a ledger row whose `outcome` is set. One formula, shared by the writer and by the
+    RULE 55 merge, so a merged row is graded exactly as the writer would have graded it.
+
+    The model is scored on its CLOSING number (falling back to the opening one), Kalshi on its
+    closing mid, the book on its last pre-kickoff line. Each is normalised to sum to 1 first.
+    """
+    out = rec["outcome"]
+
+    def trio(pre):
+        try:
+            v = [float(rec[f"{pre}_h"]), float(rec[f"{pre}_d"]), float(rec[f"{pre}_a"])]
+        except (KeyError, TypeError, ValueError):
+            return None
+        s = sum(v)
+        return [x / s for x in v] if s > 0 else None
+    mp, kp, dp = trio("close") or trio("pred"), trio("kal"), trio("line")
+    if mp:
+        rec["brier_model"] = _brier(mp, out); rec["rps_model"] = _rps(mp, out)
+    if kp:
+        rec["brier_kalshi"] = _brier(kp, out); rec["rps_kalshi"] = _rps(kp, out)
+    if dp:
+        rec["brier_book"] = _brier(dp, out)
+    if mp and kp:
+        rec["closer"] = ("model" if rec["brier_model"] < rec["brier_kalshi"]
+                         else "kalshi" if rec["brier_kalshi"] < rec["brier_model"] else "tie")
+
+
+# RULE 55: which fields of a duplicated fixture come from which of its rows.
+_OPENING = ("pred_at", "pred_h", "pred_d", "pred_a", "late",
+            "code_commit", "model_config", "training_cutoff", "data_version")
+_CLOSING = ("close_at", "close_h", "close_d", "close_a")
+_KALSHI = ("kal_at", "kal_h", "kal_d", "kal_a", "kal_vig", "kal_url")
+_LINE = ("line_h", "line_d", "line_a")
+_GRADES = ("brier_model", "brier_kalshi", "brier_book", "rps_model", "rps_kalshi", "closer")
+
+
+def _fixture_of(r):
+    """A league fixture's identity: one home/away pairing per season. Unlike a provider id,
+    this does not change when the feed does."""
+    return (r.get("season") or "", r.get("home") or "", r.get("away") or "")
+
+
+def _merge_fixture_rows(rs):
+    """RULE 55: fold several rows for ONE fixture into one, field group by field group.
+
+    Each group comes from the row that holds the honest value for it:
+      opening   the EARLIEST on-time lock (`late` rows were first seen after kickoff and are
+                retrodictions, so they lose to any on-time row)
+      closing   the latest close stamp among on-time rows; Kalshi the latest kal stamp. Both are
+                only ever written before kickoff, so the latest is the true closing number
+      line      the on-time row most recently maintained (lines carry no stamp of their own)
+      identity  key, fixture_id, gw, kickoff from the NEWEST row - the current feed's naming
+      result    from whichever row recorded it; `graded` is when it was first recorded
+    Then the row is re-graded with `_grade_row`, the writer's own formula. Returns None if
+    the rows disagree on the result, so a real conflict is left visible rather than resolved.
+    """
+    results = {(r.get("result") or "") for r in rs} - {""}
+    if len(results) > 1:
+        return None
+    on_time = [r for r in rs if not r.get("late")] or rs
+    t = lambda r, c: r.get(c) or ""
+    opening = min(on_time, key=lambda r: t(r, "pred_at") or "~")
+    newest = max(rs, key=lambda r: t(r, "pred_at"))
+    closing = max(on_time, key=lambda r: t(r, "close_at"))
+    kal = max(rs, key=lambda r: t(r, "kal_at"))
+    lined = [r for r in on_time if r.get("line_h")] or on_time
+    line = max(lined, key=lambda r: max(t(r, "close_at"), t(r, "kal_at"), t(r, "pred_at")))
+    m = dict(newest)
+    for cols, src in ((_OPENING, opening), (_CLOSING, closing), (_KALSHI, kal), (_LINE, line)):
+        for c in cols:
+            m[c] = src.get(c, "")
+    for c in _GRADES:
+        m[c] = ""
+    m["result"] = m["outcome"] = m["graded"] = ""
+    if results:
+        withres = [r for r in rs if r.get("result")]
+        m["result"] = withres[0]["result"]
+        m["outcome"] = withres[0].get("outcome", "")
+        stamps = sorted(t(r, "graded") for r in withres if r.get("graded"))
+        m["graded"] = stamps[0] if stamps else ""
+        if m["outcome"] and m["graded"]:
+            _grade_row(m)
+    return m
+
+
+def _collapse_duplicates(rows, path):
+    """RULE 55: one row per fixture. Safe, idempotent, backed up.
+
+    Keys are `season|#provider_id` (RULE 51), and on 2026-12-02 the fixture feed moved from
+    FotMob ids to ESPN ids. Every fixture got a second key, so the writer locked a second row
+    for all 380 of them. Rows are grouped on (season, home, away) and merged by
+    `_merge_fixture_rows`; the merged row takes the slot of the first one, so the file's order
+    is kept. A group whose rows disagree on the result is left untouched and reported.
+    """
+    groups = {}
+    for k, r in rows.items():
+        if all(_fixture_of(r)):
+            groups.setdefault(_fixture_of(r), []).append(k)
+    dups = {g: ks for g, ks in groups.items() if len(ks) > 1}
+    if not dups:
+        return rows
+    bak = path + ".pre-rule55.bak"
+    if os.path.exists(path) and not os.path.exists(bak):
+        shutil.copy2(path, bak)
+        print(f"  RULE 55: backed up {os.path.basename(path)} -> {os.path.basename(bak)}")
+    merged = {}
+    for g, ks in dups.items():
+        mr = _merge_fixture_rows([rows[k] for k in ks])
+        if mr is not None:
+            merged[g] = mr
+    out, folded = {}, 0
+    for k, r in rows.items():
+        g = _fixture_of(r)
+        if g not in merged:
+            out[k] = r
+        elif k == dups[g][0]:
+            out[merged[g]["key"]] = merged[g]
+        else:
+            folded += 1
+    conflicts = len(dups) - len(merged)
+    print(f"  RULE 55: merged {folded} duplicate row(s) into {len(merged)} fixture(s)"
+          + (f"; {conflicts} left as-is, their rows disagree on the result" if conflicts else ""))
+    return out
+
+
+def _adopt_by_fixture(rows, season, home, away, key):
+    """RULE 55: an existing row for this fixture under a DIFFERENT provider id, rekeyed in
+    place to `key`. Returns (rows, row) or (rows, None) when the fixture really is new."""
+    old = next((k for k, r in rows.items()
+                if k != key and _fixture_of(r) == (season, home, away)), None)
+    if old is None:
+        return rows, None
+    rows = {(key if k == old else k): r for k, r in rows.items()}
+    print(f"  RULE 55: {old} is the same fixture as {key} - adopted, not duplicated")
+    return rows, rows[key]
+
+
 def record_ledger(weeks, built_at, model=None):
     """RULE 5 + Kalshi forward test.
 
@@ -812,6 +950,7 @@ def record_ledger(weeks, built_at, model=None):
         for r in read_csv(path):
             rows[r["key"]] = r
         rows = _migrate_keys(rows, path)
+        rows = _collapse_duplicates(rows, path)
     prov = F.provenance(model)
     for w in weeks:
         for m in w["matches"]:
@@ -833,6 +972,15 @@ def record_ledger(weeks, built_at, model=None):
                     legacy["fixture_id"] = m.get("fixture_id", "")
                     rows[key] = legacy
                     rec = legacy
+            if rec is None:
+                # RULE 55: the same fixture under ANOTHER provider's id. When FotMob died on
+                # 2026-12-02 the feed fell back to ESPN, every id changed, and the lookup above
+                # (names only) missed all 380 - each got a second row whose "opening" lock was
+                # that day's number. Match on the fixture itself before calling it new.
+                rows, rec = _adopt_by_fixture(rows, season, m["home"], m["away"], key)
+                if rec is not None:
+                    rec["key"] = key
+                    rec["fixture_id"] = m.get("fixture_id", "")
             rec = rec if rec is not None else {}
             k = m.get("kalshi")
             ko = _ko_utc(m)
@@ -899,24 +1047,7 @@ def record_ledger(weeks, built_at, model=None):
                 hs, as_ = (int(x) for x in m["result"].split("-"))
                 out = "H" if hs > as_ else ("D" if hs == as_ else "A")
                 rec["result"] = m["result"]; rec["outcome"] = out; rec["graded"] = built_at
-
-                def trio(pre):
-                    try:
-                        v = [float(rec[f"{pre}_h"]), float(rec[f"{pre}_d"]), float(rec[f"{pre}_a"])]
-                    except (KeyError, TypeError, ValueError):
-                        return None
-                    s = sum(v)
-                    return [x / s for x in v] if s > 0 else None
-                mp, kp, dp = trio("close") or trio("pred"), trio("kal"), trio("line")
-                if mp:
-                    rec["brier_model"] = _brier(mp, out); rec["rps_model"] = _rps(mp, out)
-                if kp:
-                    rec["brier_kalshi"] = _brier(kp, out); rec["rps_kalshi"] = _rps(kp, out)
-                if dp:
-                    rec["brier_book"] = _brier(dp, out)
-                if mp and kp:
-                    rec["closer"] = ("model" if rec["brier_model"] < rec["brier_kalshi"]
-                                     else "kalshi" if rec["brier_kalshi"] < rec["brier_model"] else "tie")
+                _grade_row(rec)
             rows[key] = rec
     # NOTE the DictWriter below uses extrasaction="ignore": anything missing from this list
     # is computed, attached to the record in memory, and then silently dropped on write.
